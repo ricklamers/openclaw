@@ -129,7 +129,7 @@ function resolveAuthAvailability(params: { store: AuthProfileStore; now: number 
   clearExpiredCooldowns(params.store, params.now);
 
   const hasUsableProfile = profileIds.some(
-    (profileId) => !isProfileInCooldown(params.store, profileId),
+    (profileId) => !isProfileInCooldown(params.store, profileId, params.now),
   );
   if (hasUsableProfile) {
     return { state: "healthy", unavailableReason: null };
