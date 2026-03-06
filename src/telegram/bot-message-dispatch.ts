@@ -198,7 +198,12 @@ export const dispatchTelegramMessage = async ({
           chatId,
           maxChars: draftMaxChars,
           thread: threadSpec,
-          previewTransport: useMessagePreviewTransportForDmReasoning ? "message" : "auto",
+          previewTransport:
+            threadSpec?.scope === "dm"
+              ? "message"
+              : useMessagePreviewTransportForDmReasoning
+                ? "message"
+                : "auto",
           replyToMessageId: draftReplyToMessageId,
           minInitialChars: draftMinInitialChars,
           renderText: renderDraftPreview,
@@ -486,6 +491,7 @@ export const dispatchTelegramMessage = async ({
   });
 
   let queuedFinal = false;
+  const sentFinalReplyKeys = new Set<string>();
 
   if (statusReactionController) {
     void statusReactionController.setThinking();
@@ -512,6 +518,17 @@ export const dispatchTelegramMessage = async ({
         typingCallbacks,
         deliver: async (payload, info) => {
           if (info.kind === "final") {
+            const dedupeKey = JSON.stringify({
+              text: payload.text ?? null,
+              mediaUrl: payload.mediaUrl ?? null,
+              mediaUrls: payload.mediaUrls ?? null,
+              isError: payload.isError ?? false,
+            });
+            if (sentFinalReplyKeys.has(dedupeKey)) {
+              logVerbose(`telegram: deduped repeated final payload ${dedupeKey.slice(0, 200)}`);
+              return;
+            }
+            sentFinalReplyKeys.add(dedupeKey);
             // Assistant callbacks are fire-and-forget; ensure queued boundary
             // rotations/partials are applied before final delivery mapping.
             await enqueueDraftLaneEvent(async () => {});
