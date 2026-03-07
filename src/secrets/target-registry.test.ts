@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import { buildSecretRefCredentialMatrix } from "./credential-matrix.js";
+import { SECRET_TARGET_REGISTRY } from "./target-registry-data.js";
 import { discoverConfigSecretTargetsByIds } from "./target-registry.js";
 
 describe("secret target registry", () => {
@@ -95,5 +96,26 @@ describe("secret target registry", () => {
     expect(targets).toHaveLength(1);
     expect(targets[0]?.entry.id).toBe("talk.apiKey");
     expect(targets[0]?.path).toBe("talk.apiKey");
+  });
+
+  it("registers inworld TTS secret targets", () => {
+    expect(SECRET_TARGET_REGISTRY).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "messages.tts.inworld.apiKey",
+          pathPattern: "messages.tts.inworld.apiKey",
+          includeInPlan: true,
+          includeInConfigure: true,
+          includeInAudit: true,
+        }),
+        expect.objectContaining({
+          id: "messages.tts.inworld.credential",
+          pathPattern: "messages.tts.inworld.credential",
+          includeInPlan: true,
+          includeInConfigure: true,
+          includeInAudit: true,
+        }),
+      ]),
+    );
   });
 });

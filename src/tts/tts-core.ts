@@ -41,6 +41,83 @@ function normalizeOpenAITtsBaseUrl(baseUrl?: string): string {
   return trimmed.replace(/\/+$/, "");
 }
 
+function normalizeInworldBaseUrl(baseUrl?: string): string {
+  const trimmed = baseUrl?.trim();
+  if (!trimmed) {
+    return "https://api.inworld.ai";
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+export async function inworldTTS(params: {
+  text: string;
+  apiKey: string;
+  baseUrl: string;
+  modelId?: string;
+  voiceId?: string;
+  audioEncoding?: "LINEAR16" | "MP3" | "OGG_OPUS" | "ALAW" | "MULAW" | "FLAC";
+  sampleRateHertz?: number;
+  temperature?: number;
+  applyTextNormalization?: "APPLY_TEXT_NORMALIZATION_UNSPECIFIED" | "ON" | "OFF";
+  timeoutMs: number;
+}): Promise<Buffer> {
+  const {
+    text,
+    apiKey,
+    baseUrl,
+    modelId,
+    voiceId,
+    audioEncoding,
+    sampleRateHertz,
+    temperature,
+    applyTextNormalization,
+    timeoutMs,
+  } = params;
+  const normalizedBaseUrl = normalizeInworldBaseUrl(baseUrl);
+  const payload: Record<string, unknown> = {
+    text,
+    voiceId: voiceId?.trim() || "Dennis",
+    modelId: modelId?.trim() || "inworld-tts-1.5-max",
+    audioConfig: {
+      audioEncoding: audioEncoding ?? "MP3",
+      sampleRateHertz: sampleRateHertz ?? 22050,
+    },
+    temperature: temperature ?? 1.1,
+    applyTextNormalization: applyTextNormalization ?? "ON",
+  };
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${normalizedBaseUrl}/tts/v1/voice`, {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).trim();
+      throw new Error(
+        `Inworld TTS API error (${response.status})${detail ? `: ${detail.slice(0, 300)}` : ""}`,
+      );
+    }
+
+    const data = (await response.json()) as { audioContent?: string };
+    const audioContent = data.audioContent?.trim();
+    if (!audioContent) {
+      throw new Error("Inworld TTS response missing audioContent");
+    }
+    return Buffer.from(audioContent, "base64");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function requireInRange(value: number, min: number, max: number, label: string): void {
   if (!Number.isFinite(value) || value < min || value > max) {
     throw new Error(`${label} must be between ${min} and ${max}`);
@@ -149,7 +226,12 @@ export function parseTtsDirectives(
             if (!policy.allowProvider) {
               break;
             }
-            if (rawValue === "openai" || rawValue === "elevenlabs" || rawValue === "edge") {
+            if (
+              rawValue === "openai" ||
+              rawValue === "elevenlabs" ||
+              rawValue === "inworld" ||
+              rawValue === "edge"
+            ) {
               overrides.provider = rawValue;
             } else {
               warnings.push(`unsupported provider "${rawValue}"`);

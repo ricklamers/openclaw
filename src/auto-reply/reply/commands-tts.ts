@@ -3,6 +3,7 @@ import {
   getLastTtsAttempt,
   getTtsMaxLength,
   getTtsProvider,
+  getTtsVoicePrefs,
   isSummarizationEnabled,
   isTtsEnabled,
   isTtsProviderConfigured,
@@ -12,6 +13,7 @@ import {
   setLastTtsAttempt,
   setSummarizationEnabled,
   setTtsEnabled,
+  setTtsVoicePref,
   setTtsMaxLength,
   setTtsProvider,
   textToSpeech,
@@ -62,7 +64,7 @@ function ttsUsage(): ReplyPayload {
       `• Summary ON: AI summarizes, then generates audio\n` +
       `• Summary OFF: Truncates text, then generates audio\n\n` +
       `**Examples:**\n` +
-      `/tts provider edge\n` +
+      `/tts provider inworld\n` +
       `/tts limit 2000\n` +
       `/tts audio Hello, this is a test!`,
   };
@@ -161,6 +163,7 @@ export const handleTtsCommands: CommandHandler = async (params, allowTextCommand
     if (!args.trim()) {
       const hasOpenAI = Boolean(resolveTtsApiKey(config, "openai"));
       const hasElevenLabs = Boolean(resolveTtsApiKey(config, "elevenlabs"));
+      const hasInworld = Boolean(resolveTtsApiKey(config, "inworld"));
       const hasEdge = isTtsProviderConfigured(config, "edge");
       return {
         shouldContinue: false,
@@ -170,14 +173,20 @@ export const handleTtsCommands: CommandHandler = async (params, allowTextCommand
             `Primary: ${currentProvider}\n` +
             `OpenAI key: ${hasOpenAI ? "✅" : "❌"}\n` +
             `ElevenLabs key: ${hasElevenLabs ? "✅" : "❌"}\n` +
+            `Inworld key: ${hasInworld ? "✅" : "❌"}\n` +
             `Edge enabled: ${hasEdge ? "✅" : "❌"}\n` +
-            `Usage: /tts provider openai | elevenlabs | edge`,
+            `Usage: /tts provider openai | elevenlabs | inworld | edge`,
         },
       };
     }
 
     const requested = args.trim().toLowerCase();
-    if (requested !== "openai" && requested !== "elevenlabs" && requested !== "edge") {
+    if (
+      requested !== "openai" &&
+      requested !== "elevenlabs" &&
+      requested !== "inworld" &&
+      requested !== "edge"
+    ) {
       return { shouldContinue: false, reply: ttsUsage() };
     }
 
@@ -185,6 +194,52 @@ export const handleTtsCommands: CommandHandler = async (params, allowTextCommand
     return {
       shouldContinue: false,
       reply: { text: `✅ TTS provider set to ${requested}.` },
+    };
+  }
+
+  if (action === "voice") {
+    const provider = getTtsProvider(config, prefsPath);
+    const voices = getTtsVoicePrefs(prefsPath);
+    const currentVoice =
+      provider === "openai"
+        ? (voices.openaiVoice ?? config.openai.voice)
+        : provider === "elevenlabs"
+          ? (voices.elevenlabsVoiceId ?? config.elevenlabs.voiceId)
+          : provider === "inworld"
+            ? (voices.inworldVoiceId ?? config.inworld.voiceId)
+            : config.edge.voice;
+
+    if (!args.trim()) {
+      return {
+        shouldContinue: false,
+        reply: {
+          text:
+            `🗣️ TTS voice
+` +
+            `Provider: ${provider}
+` +
+            `Current voice: ${currentVoice}
+` +
+            (provider === "edge"
+              ? `Edge voice is config-based right now.
+`
+              : `Usage: /tts voice <name-or-id>`),
+        },
+      };
+    }
+
+    if (provider === "edge") {
+      return {
+        shouldContinue: false,
+        reply: { text: "❌ Dynamic voice switching is not supported for Edge yet." },
+      };
+    }
+
+    const requestedVoice = args.trim();
+    setTtsVoicePref(prefsPath, provider, requestedVoice);
+    return {
+      shouldContinue: false,
+      reply: { text: `✅ TTS voice set to ${requestedVoice} for ${provider}.` },
     };
   }
 

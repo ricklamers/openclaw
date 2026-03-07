@@ -353,7 +353,7 @@ export const MarkdownConfigSchema = z
   .strict()
   .optional();
 
-export const TtsProviderSchema = z.enum(["elevenlabs", "openai", "edge"]);
+export const TtsProviderSchema = z.enum(["elevenlabs", "openai", "edge", "inworld"]);
 export const TtsModeSchema = z.enum(["final", "all"]);
 export const TtsAutoSchema = z.enum(["off", "always", "inbound", "tagged"]);
 export const TtsConfigSchema = z
@@ -404,6 +404,22 @@ export const TtsConfigSchema = z
         baseUrl: z.string().optional(),
         model: z.string().optional(),
         voice: z.string().optional(),
+      })
+      .strict()
+      .optional(),
+    inworld: z
+      .object({
+        apiKey: SecretInputSchema.optional().register(sensitive),
+        credential: SecretInputSchema.optional().register(sensitive),
+        baseUrl: z.string().optional(),
+        voiceId: z.string().optional(),
+        modelId: z.string().optional(),
+        audioEncoding: z.enum(["LINEAR16", "MP3", "OGG_OPUS", "ALAW", "MULAW", "FLAC"]).optional(),
+        sampleRateHertz: z.number().int().min(8000).max(48000).optional(),
+        temperature: z.number().gt(0).max(2).optional(),
+        applyTextNormalization: z
+          .enum(["APPLY_TEXT_NORMALIZATION_UNSPECIFIED", "ON", "OFF"])
+          .optional(),
       })
       .strict()
       .optional(),

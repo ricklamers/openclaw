@@ -38,6 +38,7 @@ import {
   OPENAI_TTS_MODELS,
   OPENAI_TTS_VOICES,
   openaiTTS,
+  inworldTTS,
   parseTtsDirectives,
   scheduleCleanup,
   summarizeText,
@@ -54,6 +55,13 @@ const DEFAULT_ELEVENLABS_VOICE_ID = "pMsXgVXv3BLzUgSXRplE";
 const DEFAULT_ELEVENLABS_MODEL_ID = "eleven_multilingual_v2";
 const DEFAULT_OPENAI_MODEL = "gpt-4o-mini-tts";
 const DEFAULT_OPENAI_VOICE = "alloy";
+const DEFAULT_INWORLD_BASE_URL = "https://api.inworld.ai";
+const DEFAULT_INWORLD_MODEL_ID = "inworld-tts-1.5-max";
+const DEFAULT_INWORLD_VOICE_ID = "Dennis";
+const DEFAULT_INWORLD_AUDIO_ENCODING = "MP3" as const;
+const DEFAULT_INWORLD_SAMPLE_RATE_HERTZ = 22050;
+const DEFAULT_INWORLD_TEMPERATURE = 1.1;
+const DEFAULT_INWORLD_TEXT_NORMALIZATION = "ON" as const;
 const DEFAULT_EDGE_VOICE = "en-US-MichelleNeural";
 const DEFAULT_EDGE_LANG = "en-US";
 const DEFAULT_EDGE_OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
@@ -68,6 +76,7 @@ const DEFAULT_ELEVENLABS_VOICE_SETTINGS = {
 
 const TELEGRAM_OUTPUT = {
   openai: "opus" as const,
+  inworld: { audioEncoding: "MP3" as const, extension: ".mp3" },
   // ElevenLabs output formats use codec_sample_rate_bitrate naming.
   // Opus @ 48kHz/64kbps is a good voice-note tradeoff for Telegram.
   elevenlabs: "opus_48000_64",
@@ -77,6 +86,7 @@ const TELEGRAM_OUTPUT = {
 
 const DEFAULT_OUTPUT = {
   openai: "mp3" as const,
+  inworld: { audioEncoding: "MP3" as const, extension: ".mp3" },
   elevenlabs: "mp3_44100_128",
   extension: ".mp3",
   voiceCompatible: false,
@@ -85,6 +95,7 @@ const DEFAULT_OUTPUT = {
 const TELEPHONY_OUTPUT = {
   openai: { format: "pcm" as const, sampleRate: 24000 },
   elevenlabs: { format: "pcm_22050", sampleRate: 22050 },
+  inworld: { format: "LINEAR16" as const, sampleRate: 22050 },
 };
 
 const TTS_AUTO_MODES = new Set<TtsAutoMode>(["off", "always", "inbound", "tagged"]);
@@ -118,6 +129,17 @@ export type ResolvedTtsConfig = {
     model: string;
     voice: string;
   };
+  inworld: {
+    apiKey?: string;
+    credential?: string;
+    baseUrl: string;
+    modelId: string;
+    voiceId: string;
+    audioEncoding: "LINEAR16" | "MP3" | "OGG_OPUS" | "ALAW" | "MULAW" | "FLAC";
+    sampleRateHertz: number;
+    temperature: number;
+    applyTextNormalization: "APPLY_TEXT_NORMALIZATION_UNSPECIFIED" | "ON" | "OFF";
+  };
   edge: {
     enabled: boolean;
     voice: string;
@@ -143,6 +165,9 @@ type TtsUserPrefs = {
     provider?: TtsProvider;
     maxLength?: number;
     summarize?: boolean;
+    openaiVoice?: string;
+    elevenlabsVoiceId?: string;
+    inworldVoiceId?: string;
   };
 };
 
@@ -305,6 +330,28 @@ export function resolveTtsConfig(cfg: OpenClawConfig): ResolvedTtsConfig {
       model: raw.openai?.model ?? DEFAULT_OPENAI_MODEL,
       voice: raw.openai?.voice ?? DEFAULT_OPENAI_VOICE,
     },
+    inworld: {
+      apiKey: normalizeResolvedSecretInputString({
+        value: raw.inworld?.apiKey,
+        path: "messages.tts.inworld.apiKey",
+      }),
+      credential: normalizeResolvedSecretInputString({
+        value: raw.inworld?.credential,
+        path: "messages.tts.inworld.credential",
+      }),
+      baseUrl: (
+        raw.inworld?.baseUrl?.trim() ||
+        process.env.INWORLD_TTS_BASE_URL?.trim() ||
+        DEFAULT_INWORLD_BASE_URL
+      ).replace(/\/+$/, ""),
+      modelId: raw.inworld?.modelId ?? DEFAULT_INWORLD_MODEL_ID,
+      voiceId: raw.inworld?.voiceId ?? DEFAULT_INWORLD_VOICE_ID,
+      audioEncoding: raw.inworld?.audioEncoding ?? DEFAULT_INWORLD_AUDIO_ENCODING,
+      sampleRateHertz: raw.inworld?.sampleRateHertz ?? DEFAULT_INWORLD_SAMPLE_RATE_HERTZ,
+      temperature: raw.inworld?.temperature ?? DEFAULT_INWORLD_TEMPERATURE,
+      applyTextNormalization:
+        raw.inworld?.applyTextNormalization ?? DEFAULT_INWORLD_TEXT_NORMALIZATION,
+    },
     edge: {
       enabled: raw.edge?.enabled ?? true,
       voice: raw.edge?.voice?.trim() || DEFAULT_EDGE_VOICE,
@@ -459,6 +506,39 @@ export function getTtsProvider(config: ResolvedTtsConfig, prefsPath: string): Tt
   return "edge";
 }
 
+export function getTtsVoicePrefs(prefsPath: string): {
+  openaiVoice?: string;
+  elevenlabsVoiceId?: string;
+  inworldVoiceId?: string;
+} {
+  const prefs = readPrefs(prefsPath);
+  return {
+    openaiVoice: prefs.tts?.openaiVoice?.trim() || undefined,
+    elevenlabsVoiceId: prefs.tts?.elevenlabsVoiceId?.trim() || undefined,
+    inworldVoiceId: prefs.tts?.inworldVoiceId?.trim() || undefined,
+  };
+}
+
+export function setTtsVoicePref(
+  prefsPath: string,
+  provider: Extract<TtsProvider, "openai" | "elevenlabs" | "inworld">,
+  voice: string,
+): void {
+  updatePrefs(prefsPath, (prefs) => {
+    const next = { ...prefs.tts };
+    if (provider === "openai") {
+      next.openaiVoice = voice;
+    }
+    if (provider === "elevenlabs") {
+      next.elevenlabsVoiceId = voice;
+    }
+    if (provider === "inworld") {
+      next.inworldVoiceId = voice;
+    }
+    prefs.tts = next;
+  });
+}
+
 export function setTtsProvider(prefsPath: string, provider: TtsProvider): void {
   updatePrefs(prefsPath, (prefs) => {
     prefs.tts = { ...prefs.tts, provider };
@@ -523,10 +603,18 @@ export function resolveTtsApiKey(
   if (provider === "openai") {
     return config.openai.apiKey || process.env.OPENAI_API_KEY;
   }
+  if (provider === "inworld") {
+    return (
+      config.inworld.credential ||
+      config.inworld.apiKey ||
+      process.env.INWORLD_TTS_CREDENTIAL ||
+      process.env.INWORLD_API_KEY
+    );
+  }
   return undefined;
 }
 
-export const TTS_PROVIDERS = ["openai", "elevenlabs", "edge"] as const;
+export const TTS_PROVIDERS = ["openai", "elevenlabs", "inworld", "edge"] as const;
 
 export function resolveTtsProviderOrder(primary: TtsProvider): TtsProvider[] {
   return [primary, ...TTS_PROVIDERS.filter((provider) => provider !== primary)];
@@ -563,6 +651,7 @@ export async function textToSpeech(params: {
 }): Promise<TtsResult> {
   const config = resolveTtsConfig(params.cfg);
   const prefsPath = params.prefsPath ?? resolveTtsPrefsPath(config);
+  const voicePrefs = getTtsVoicePrefs(prefsPath);
   const channelId = resolveChannelId(params.channel);
   const output = resolveOutputFormat(channelId);
 
@@ -674,7 +763,7 @@ export async function textToSpeech(params: {
           text: params.text,
           apiKey,
           baseUrl: config.elevenlabs.baseUrl,
-          voiceId: voiceIdOverride ?? config.elevenlabs.voiceId,
+          voiceId: voiceIdOverride ?? voicePrefs.elevenlabsVoiceId ?? config.elevenlabs.voiceId,
           modelId: modelIdOverride ?? config.elevenlabs.modelId,
           outputFormat: output.elevenlabs,
           seed: seedOverride ?? config.elevenlabs.seed,
@@ -683,7 +772,7 @@ export async function textToSpeech(params: {
           voiceSettings,
           timeoutMs: config.timeoutMs,
         });
-      } else {
+      } else if (provider === "openai") {
         const openaiModelOverride = params.overrides?.openai?.model;
         const openaiVoiceOverride = params.overrides?.openai?.voice;
         audioBuffer = await openaiTTS({
@@ -691,8 +780,22 @@ export async function textToSpeech(params: {
           apiKey,
           baseUrl: config.openai.baseUrl,
           model: openaiModelOverride ?? config.openai.model,
-          voice: openaiVoiceOverride ?? config.openai.voice,
+          voice: openaiVoiceOverride ?? voicePrefs.openaiVoice ?? config.openai.voice,
           responseFormat: output.openai,
+          timeoutMs: config.timeoutMs,
+        });
+      } else {
+        const inworldOutput = output.inworld;
+        audioBuffer = await inworldTTS({
+          text: params.text,
+          apiKey,
+          baseUrl: config.inworld.baseUrl,
+          modelId: config.inworld.modelId,
+          voiceId: voicePrefs.inworldVoiceId ?? config.inworld.voiceId,
+          audioEncoding: inworldOutput.audioEncoding,
+          sampleRateHertz: config.inworld.sampleRateHertz,
+          temperature: config.inworld.temperature,
+          applyTextNormalization: config.inworld.applyTextNormalization,
           timeoutMs: config.timeoutMs,
         });
       }
@@ -702,7 +805,8 @@ export async function textToSpeech(params: {
       const tempRoot = resolvePreferredOpenClawTmpDir();
       mkdirSync(tempRoot, { recursive: true, mode: 0o700 });
       const tempDir = mkdtempSync(path.join(tempRoot, "tts-"));
-      const audioPath = path.join(tempDir, `voice-${Date.now()}${output.extension}`);
+      const extension = provider === "inworld" ? output.inworld.extension : output.extension;
+      const audioPath = path.join(tempDir, `voice-${Date.now()}${extension}`);
       writeFileSync(audioPath, audioBuffer);
       scheduleCleanup(tempDir);
 
@@ -711,8 +815,16 @@ export async function textToSpeech(params: {
         audioPath,
         latencyMs,
         provider,
-        outputFormat: provider === "openai" ? output.openai : output.elevenlabs,
-        voiceCompatible: output.voiceCompatible,
+        outputFormat:
+          provider === "openai"
+            ? output.openai
+            : provider === "inworld"
+              ? output.inworld.audioEncoding
+              : output.elevenlabs,
+        voiceCompatible:
+          provider === "inworld"
+            ? isVoiceCompatibleAudio({ fileName: audioPath })
+            : output.voiceCompatible,
       };
     } catch (err) {
       errors.push(formatTtsProviderError(provider, err));
@@ -729,6 +841,7 @@ export async function textToSpeechTelephony(params: {
 }): Promise<TtsTelephonyResult> {
   const config = resolveTtsConfig(params.cfg);
   const prefsPath = params.prefsPath ?? resolveTtsPrefsPath(config);
+  const voicePrefs = getTtsVoicePrefs(prefsPath);
 
   if (params.text.length > config.maxTextLength) {
     return {
@@ -762,7 +875,7 @@ export async function textToSpeechTelephony(params: {
           text: params.text,
           apiKey,
           baseUrl: config.elevenlabs.baseUrl,
-          voiceId: config.elevenlabs.voiceId,
+          voiceId: voicePrefs.elevenlabsVoiceId ?? config.elevenlabs.voiceId,
           modelId: config.elevenlabs.modelId,
           outputFormat: output.format,
           seed: config.elevenlabs.seed,
@@ -782,14 +895,39 @@ export async function textToSpeechTelephony(params: {
         };
       }
 
-      const output = TELEPHONY_OUTPUT.openai;
-      const audioBuffer = await openaiTTS({
+      if (provider === "openai") {
+        const output = TELEPHONY_OUTPUT.openai;
+        const audioBuffer = await openaiTTS({
+          text: params.text,
+          apiKey,
+          baseUrl: config.openai.baseUrl,
+          model: config.openai.model,
+          voice: config.openai.voice,
+          responseFormat: output.format,
+          timeoutMs: config.timeoutMs,
+        });
+
+        return {
+          success: true,
+          audioBuffer,
+          latencyMs: Date.now() - providerStart,
+          provider,
+          outputFormat: output.format,
+          sampleRate: output.sampleRate,
+        };
+      }
+
+      const output = TELEPHONY_OUTPUT.inworld;
+      const audioBuffer = await inworldTTS({
         text: params.text,
         apiKey,
-        baseUrl: config.openai.baseUrl,
-        model: config.openai.model,
-        voice: config.openai.voice,
-        responseFormat: output.format,
+        baseUrl: config.inworld.baseUrl,
+        modelId: config.inworld.modelId,
+        voiceId: voicePrefs.inworldVoiceId ?? config.inworld.voiceId,
+        audioEncoding: output.format,
+        sampleRateHertz: output.sampleRate,
+        temperature: config.inworld.temperature,
+        applyTextNormalization: config.inworld.applyTextNormalization,
         timeoutMs: config.timeoutMs,
       });
 

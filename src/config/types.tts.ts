@@ -1,6 +1,6 @@
 import type { SecretInput } from "./types.secrets.js";
 
-export type TtsProvider = "elevenlabs" | "openai" | "edge";
+export type TtsProvider = "elevenlabs" | "openai" | "edge" | "inworld";
 
 export type TtsMode = "final" | "all";
 
@@ -61,6 +61,19 @@ export type TtsConfig = {
     baseUrl?: string;
     model?: string;
     voice?: string;
+  };
+  /** Inworld configuration. */
+  inworld?: {
+    apiKey?: SecretInput;
+    /** Base64 API key used directly in Authorization: Basic <api-key> */
+    credential?: SecretInput;
+    baseUrl?: string;
+    voiceId?: string;
+    modelId?: string;
+    audioEncoding?: "LINEAR16" | "MP3" | "OGG_OPUS" | "ALAW" | "MULAW" | "FLAC";
+    sampleRateHertz?: number;
+    temperature?: number;
+    applyTextNormalization?: "APPLY_TEXT_NORMALIZATION_UNSPECIFIED" | "ON" | "OFF";
   };
   /** Microsoft Edge (node-edge-tts) configuration. */
   edge?: {
